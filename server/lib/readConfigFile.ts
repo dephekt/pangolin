@@ -339,7 +339,11 @@ export const configSchema = z
                     .positive()
                     .gt(0)
                     .optional()
-                    .default(30)
+                    .default(30),
+                wg_preshared_keys: z
+                    .enum(["off", "when_supported"])
+                    .optional()
+                    .default("off")
             })
             .prefault({}),
         orgs: z

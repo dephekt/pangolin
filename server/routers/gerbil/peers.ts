@@ -9,6 +9,7 @@ export async function addPeer(
     peer: {
         publicKey: string;
         allowedIps: string[];
+        kemCiphertext?: string;
     }
 ) {
     logger.info(
