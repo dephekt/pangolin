@@ -2,7 +2,7 @@ import { db, newts, remoteExitNodes } from "@server/db";
 import { MessageHandler } from "@server/routers/ws";
 import { exitNodes, Newt, sites } from "@server/db";
 import { eq } from "drizzle-orm";
-import { addPeer, deletePeer } from "../gerbil/peers";
+import { addPeer, deletePeer, sitePresharedKey } from "../gerbil/peers";
 import logger from "@server/logger";
 import config from "@server/lib/config";
 import {
@@ -42,8 +42,10 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
         agent,
         agentVersion,
         backwardsCompatible,
-        chainId
+        chainId,
+        supportsPresharedKey
     } = message.data;
+    const wgPskCapable = supportsPresharedKey === true;
     if (!publicKey) {
         logger.warn("Public key not provided");
         return;
@@ -130,6 +132,7 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
                 .update(sites)
                 .set({
                     pubKey: publicKey,
+                    wgPskCapable,
                     exitNodeId: exitNodeId,
                     exitNodeSubnet: newSubnet
                 })
@@ -143,7 +146,8 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
         await db
             .update(sites)
             .set({
-                pubKey: publicKey
+                pubKey: publicKey,
+                wgPskCapable
             })
             .where(eq(sites.siteId, siteId))
             .returning();
@@ -170,11 +174,22 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
         return;
     }
 
+    const presharedKey = sitePresharedKey(
+        {
+            siteId,
+            type: oldSite.type,
+            pubKey: publicKey,
+            wgPskCapable
+        },
+        exitNode
+    );
+
     try {
         // add the peer to the exit node
         await addPeer(exitNodeIdToQuery, {
             publicKey: publicKey,
-            allowedIps: [siteSubnet]
+            allowedIps: [siteSubnet],
+            presharedKey
         });
     } catch (error) {
         logger.error(`Failed to add peer to exit node: ${error}`);
@@ -243,7 +258,8 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
                 healthCheckTargets: validHealthCheckTargets,
                 browserGatewayTargets: browserGatewayTargets,
                 remoteExitNodeSubnets: remoteExitNodeSubnets,
-                chainId: chainId
+                chainId: chainId,
+                ...(presharedKey ? { presharedKey } : {})
             }
         },
         options: {

@@ -11,11 +11,14 @@ import { fromError } from "zod-validation-error";
 import { getAllowedIps } from "../target/helpers";
 import { createExitNode } from "#dynamic/routers/gerbil/createExitNode";
 import { markExitNodeCheckedIn } from "@server/lib/exitNodes";
+import { sitePresharedKey } from "./peers";
+import { redactPresharedKeys } from "@server/lib/wgPresharedKey";
 
 // Define Zod schema for request validation
 const getConfigSchema = z.object({
     publicKey: z.string(),
-    reachableAt: z.string().optional()
+    reachableAt: z.string().optional(),
+    supportsPresharedKey: z.boolean().optional()
 });
 
 export type GetConfigResponse = {
@@ -25,6 +28,7 @@ export type GetConfigResponse = {
     peers: {
         publicKey: string | null;
         allowedIps: string[];
+        presharedKey?: string;
     }[];
 };
 
@@ -45,7 +49,8 @@ export async function getConfig(
             );
         }
 
-        const { publicKey, reachableAt } = parsedParams.data;
+        const { publicKey, reachableAt, supportsPresharedKey } =
+            parsedParams.data;
 
         if (!publicKey) {
             return next(
@@ -56,9 +61,12 @@ export async function getConfig(
         // clean up the public key - keep only valid base64 characters (A-Z, a-z, 0-9, +, /, =)
         const cleanedPublicKey = publicKey.replace(/[^A-Za-z0-9+/=]/g, "");
 
-        const exitNode = await createExitNode(cleanedPublicKey, reachableAt);
+        const createdExitNode = await createExitNode(
+            cleanedPublicKey,
+            reachableAt
+        );
 
-        if (!exitNode) {
+        if (!createdExitNode) {
             return next(
                 createHttpError(
                     HttpCode.INTERNAL_SERVER_ERROR,
@@ -67,11 +75,17 @@ export async function getConfig(
             );
         }
 
+        const [exitNode] = await db
+            .update(exitNodes)
+            .set({ wgPskCapable: supportsPresharedKey === true })
+            .where(eq(exitNodes.exitNodeId, createdExitNode.exitNodeId))
+            .returning();
+
         markExitNodeCheckedIn(exitNode.exitNodeId);
 
         const configResponse = await generateGerbilConfig(exitNode);
 
-        logger.debug("Sending config: ", configResponse);
+        logger.debug("Sending config: ", redactPresharedKeys(configResponse));
 
         return res.status(HttpCode.OK).send(configResponse);
     } catch (error) {
@@ -108,10 +122,7 @@ export async function generateGerbilConfig(exitNode: ExitNode) {
             )
         );
 
-    let peers: {
-        publicKey: string | null;
-        allowedIps: string[];
-    }[] = [];
+    let peers: GetConfigResponse["peers"] = [];
 
     const sitePeers = await Promise.all(
         sitesRes.map(async (site) => {
@@ -123,7 +134,8 @@ export async function generateGerbilConfig(exitNode: ExitNode) {
             } else if (site.type === "newt") {
                 return {
                     publicKey: site.pubKey,
-                    allowedIps: [site.exitNodeSubnet!]
+                    allowedIps: [site.exitNodeSubnet!],
+                    presharedKey: sitePresharedKey(site, exitNode)
                 };
             }
             return {

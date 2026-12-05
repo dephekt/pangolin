@@ -3,12 +3,28 @@ import { db } from "@server/db";
 import { exitNodes } from "@server/db";
 import { eq } from "drizzle-orm";
 import { sendToExitNode } from "#dynamic/lib/exitNodes";
+import config from "@server/lib/config";
+import { wgPresharedKeyForSite } from "@server/lib/wgPresharedKey";
+
+export function sitePresharedKey(
+    site: Parameters<typeof wgPresharedKeyForSite>[2],
+    exitNode: Parameters<typeof wgPresharedKeyForSite>[3]
+): string | undefined {
+    const gerbil = config.getRawConfig().gerbil;
+    return wgPresharedKeyForSite(
+        gerbil.wg_preshared_keys,
+        gerbil.wg_psk_secret ?? config.getRawConfig().server.secret,
+        site,
+        exitNode
+    );
+}
 
 export async function addPeer(
     exitNodeId: number,
     peer: {
         publicKey: string;
         allowedIps: string[];
+        presharedKey?: string;
     }
 ) {
     logger.info(

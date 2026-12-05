@@ -339,7 +339,18 @@ export const configSchema = z
                     .positive()
                     .gt(0)
                     .optional()
-                    .default(30)
+                    .default(30),
+                wg_preshared_keys: z
+                    .enum(["off", "when_supported"])
+                    .optional()
+                    .default("off"),
+                wg_psk_secret: z
+                    .string()
+                    .optional()
+                    .transform(getEnvOrYaml("GERBIL_WG_PSK_SECRET"))
+                    .refine((secret) => !secret || secret.length >= 32, {
+                        message: "wg_psk_secret must be at least 32 characters"
+                    })
             })
             .prefault({}),
         orgs: z
