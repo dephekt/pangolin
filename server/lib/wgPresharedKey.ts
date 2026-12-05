@@ -61,3 +61,26 @@ export function chooseKemCiphertext(
     }
     return { kind: "use", ciphertext: entry.ciphertext };
 }
+
+/**
+ * Whether a running tunnel's preshared key came from a KEM key the exit node's
+ * Gerbil no longer holds. Newt reports the key ID each time its websocket
+ * reconnects, which catches a Gerbil restart whose reconnect request never
+ * reached it.
+ */
+export function isTunnelKemKeyStale(
+    mode: WgPresharedKeyMode,
+    exitNode: { kemPublicKey: string | null },
+    tunnelKemKeyId: unknown
+): boolean {
+    if (mode !== "when_supported" || typeof tunnelKemKeyId !== "string") {
+        return false;
+    }
+    if (!tunnelKemKeyId) {
+        return false;
+    }
+    return (
+        !exitNode.kemPublicKey ||
+        tunnelKemKeyId !== kemKeyId(exitNode.kemPublicKey)
+    );
+}

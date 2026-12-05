@@ -4,6 +4,7 @@ import { randomBytes } from "crypto";
 import {
     chooseKemCiphertext,
     isKemPublicKey,
+    isTunnelKemKeyStale,
     kemKeyId
 } from "./wgPresharedKey";
 
@@ -78,6 +79,42 @@ describe("chooseKemCiphertext", () => {
                 { ...entry, ciphertext: randomBytes(10).toString("base64") }
             ]),
             { kind: "stale" }
+        );
+    });
+});
+
+describe("isTunnelKemKeyStale", () => {
+    it("is stale when the exit node's key changed or went away", () => {
+        assert.equal(
+            isTunnelKemKeyStale("when_supported", exitNode, "0".repeat(32)),
+            true
+        );
+        assert.equal(
+            isTunnelKemKeyStale(
+                "when_supported",
+                { kemPublicKey: null },
+                entry.kemKeyId
+            ),
+            true
+        );
+    });
+
+    it("is current for the same key, a tunnel without one, or the feature off", () => {
+        assert.equal(
+            isTunnelKemKeyStale("when_supported", exitNode, entry.kemKeyId),
+            false
+        );
+        assert.equal(
+            isTunnelKemKeyStale("when_supported", exitNode, ""),
+            false
+        );
+        assert.equal(
+            isTunnelKemKeyStale("when_supported", exitNode, undefined),
+            false
+        );
+        assert.equal(
+            isTunnelKemKeyStale("off", exitNode, "0".repeat(32)),
+            false
         );
     });
 });

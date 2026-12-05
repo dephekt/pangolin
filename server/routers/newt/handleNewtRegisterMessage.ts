@@ -14,7 +14,10 @@ import { getUniqueSubnetForExitNode } from "@server/lib/exitNodes";
 import { fetchContainers } from "./dockerSocket";
 import { buildTargetConfigurationForNewtClient } from "./buildConfiguration";
 import { canCompress } from "@server/lib/clientVersionChecks";
-import { chooseKemCiphertext } from "@server/lib/wgPresharedKey";
+import {
+    chooseKemCiphertext,
+    isTunnelKemKeyStale
+} from "@server/lib/wgPresharedKey";
 import { NewtErrorCodes, sendNewtError } from "./error";
 import { formatEndpoint } from "@server/lib/ip";
 
@@ -44,7 +47,8 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
         agentVersion,
         backwardsCompatible,
         chainId,
-        kemCiphertexts
+        kemCiphertexts,
+        tunnelKemKeyId
     } = message.data;
     if (!publicKey) {
         logger.warn("Public key not provided");
@@ -52,6 +56,34 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
     }
 
     if (backwardsCompatible) {
+        if (tunnelKemKeyId) {
+            const [current] = await db
+                .select({ kemPublicKey: exitNodes.kemPublicKey })
+                .from(sites)
+                .innerJoin(
+                    exitNodes,
+                    eq(sites.exitNodeId, exitNodes.exitNodeId)
+                )
+                .where(eq(sites.siteId, siteId))
+                .limit(1);
+            if (
+                current &&
+                isTunnelKemKeyStale(
+                    config.getRawConfig().gerbil.wg_preshared_keys,
+                    current,
+                    tunnelKemKeyId
+                )
+            ) {
+                logger.info(
+                    `Newt ${newt.newtId} reconnected with a preshared key from an outdated KEM key; asking it to reconnect the tunnel`
+                );
+                return {
+                    message: { type: "newt/wg/reconnect", data: {} },
+                    broadcast: false,
+                    excludeSender: false
+                };
+            }
+        }
         logger.debug(
             "Backwards compatible mode detecting - not sending connect message and waiting for ping response."
         );
