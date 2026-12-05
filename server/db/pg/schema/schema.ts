@@ -124,6 +124,7 @@ export const sites = pgTable(
         dockerSocketEnabled: boolean("dockerSocketEnabled")
             .notNull()
             .default(true),
+        wgPskCapable: boolean("wgPskCapable").notNull().default(false),
         autoUpdateEnabled: boolean("autoUpdateEnabled")
             .notNull()
             .default(false),
@@ -512,7 +513,8 @@ export const exitNodes = pgTable("exitNodes", {
     online: boolean("online").notNull().default(false),
     lastPing: integer("lastPing"),
     type: text("type").default("gerbil"), // gerbil, remoteExitNode
-    region: varchar("region")
+    region: varchar("region"),
+    wgPskCapable: boolean("wgPskCapable").notNull().default(false)
 });
 
 export const siteResources = pgTable(

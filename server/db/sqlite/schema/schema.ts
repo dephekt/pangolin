@@ -138,6 +138,9 @@ export const sites = sqliteTable(
         dockerSocketEnabled: integer("dockerSocketEnabled", { mode: "boolean" })
             .notNull()
             .default(true),
+        wgPskCapable: integer("wgPskCapable", { mode: "boolean" })
+            .notNull()
+            .default(false),
         autoUpdateEnabled: integer("autoUpdateEnabled", { mode: "boolean" })
             .notNull()
             .default(false),
@@ -541,7 +544,10 @@ export const exitNodes = sqliteTable("exitNodes", {
     online: integer("online", { mode: "boolean" }).notNull().default(false),
     lastPing: integer("lastPing"),
     type: text("type").default("gerbil"), // gerbil, remoteExitNode
-    region: text("region")
+    region: text("region"),
+    wgPskCapable: integer("wgPskCapable", { mode: "boolean" })
+        .notNull()
+        .default(false)
 });
 
 export const siteResources = sqliteTable("siteResources", {
