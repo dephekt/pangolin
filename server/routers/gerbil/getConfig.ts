@@ -11,11 +11,18 @@ import { fromError } from "zod-validation-error";
 import { getAllowedIps } from "../target/helpers";
 import { createExitNode } from "#dynamic/routers/gerbil/createExitNode";
 import { markExitNodeCheckedIn } from "@server/lib/exitNodes";
+import { isKemPublicKey } from "@server/lib/wgPresharedKey";
+import { reconnectNewtsOnExitNode } from "../newt/reconnectNewts";
+
+// Gerbil answers peer updates only once its config is applied and its HTTP
+// server is up; asking Newts to re-register sooner would race that.
+const NEWT_RECONNECT_DELAY_MS = 10_000;
 
 // Define Zod schema for request validation
 const getConfigSchema = z.object({
     publicKey: z.string(),
-    reachableAt: z.string().optional()
+    reachableAt: z.string().optional(),
+    kemPublicKey: z.string().optional()
 });
 
 export type GetConfigResponse = {
@@ -45,7 +52,7 @@ export async function getConfig(
             );
         }
 
-        const { publicKey, reachableAt } = parsedParams.data;
+        const { publicKey, reachableAt, kemPublicKey } = parsedParams.data;
 
         if (!publicKey) {
             return next(
@@ -56,15 +63,43 @@ export async function getConfig(
         // clean up the public key - keep only valid base64 characters (A-Z, a-z, 0-9, +, /, =)
         const cleanedPublicKey = publicKey.replace(/[^A-Za-z0-9+/=]/g, "");
 
-        const exitNode = await createExitNode(cleanedPublicKey, reachableAt);
+        const createdExitNode = await createExitNode(
+            cleanedPublicKey,
+            reachableAt
+        );
 
-        if (!exitNode) {
+        if (!createdExitNode) {
             return next(
                 createHttpError(
                     HttpCode.INTERNAL_SERVER_ERROR,
                     "Failed to create exit node"
                 )
             );
+        }
+
+        const newKemPublicKey = isKemPublicKey(kemPublicKey)
+            ? kemPublicKey
+            : null;
+        const [exitNode] = await db
+            .update(exitNodes)
+            .set({ kemPublicKey: newKemPublicKey })
+            .where(eq(exitNodes.exitNodeId, createdExitNode.exitNodeId))
+            .returning();
+
+        // A new KEM key means Gerbil restarted and lost every preshared key it
+        // had; Newts holding one can't handshake until they re-register.
+        if (
+            config.getRawConfig().gerbil.wg_preshared_keys ===
+                "when_supported" &&
+            createdExitNode.kemPublicKey !== newKemPublicKey
+        ) {
+            setTimeout(() => {
+                reconnectNewtsOnExitNode(exitNode.exitNodeId).catch((error) =>
+                    logger.error(
+                        `Failed to reconnect newts on exit node ${exitNode.exitNodeId}: ${error}`
+                    )
+                );
+            }, NEWT_RECONNECT_DELAY_MS);
         }
 
         markExitNodeCheckedIn(exitNode.exitNodeId);

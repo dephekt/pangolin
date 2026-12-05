@@ -1,8 +1,9 @@
 import { db, sites } from "@server/db";
+import config from "@server/lib/config";
 import { MessageHandler } from "@server/routers/ws";
 import { exitNodes, Newt } from "@server/db";
 import logger from "@server/logger";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { listExitNodes } from "#dynamic/lib/exitNodes";
 import { calculateExitNodeWeight } from "@server/lib/exitNodes";
 
@@ -78,6 +79,32 @@ export const handleNewtExitNodesRequestMessage: MessageHandler = async (
 
     // filter out null values
     const filteredExitNodes = exitNodesPayload.filter((node) => node !== null);
+
+    if (
+        config.getRawConfig().gerbil.wg_preshared_keys === "when_supported" &&
+        filteredExitNodes.length > 0
+    ) {
+        const kemKeys = await db
+            .select({
+                exitNodeId: exitNodes.exitNodeId,
+                kemPublicKey: exitNodes.kemPublicKey
+            })
+            .from(exitNodes)
+            .where(
+                inArray(
+                    exitNodes.exitNodeId,
+                    filteredExitNodes.map((node) => node.exitNodeId)
+                )
+            );
+        for (const node of filteredExitNodes) {
+            const kemPublicKey = kemKeys.find(
+                (k) => k.exitNodeId === node.exitNodeId
+            )?.kemPublicKey;
+            if (kemPublicKey) {
+                Object.assign(node, { kemPublicKey });
+            }
+        }
+    }
 
     return {
         message: {

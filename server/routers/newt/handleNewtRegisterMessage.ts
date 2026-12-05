@@ -14,6 +14,10 @@ import { getUniqueSubnetForExitNode } from "@server/lib/exitNodes";
 import { fetchContainers } from "./dockerSocket";
 import { buildTargetConfigurationForNewtClient } from "./buildConfiguration";
 import { canCompress } from "@server/lib/clientVersionChecks";
+import {
+    chooseKemCiphertext,
+    isTunnelKemKeyStale
+} from "@server/lib/wgPresharedKey";
 import { NewtErrorCodes, sendNewtError } from "./error";
 import { formatEndpoint } from "@server/lib/ip";
 
@@ -42,7 +46,9 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
         agent,
         agentVersion,
         backwardsCompatible,
-        chainId
+        chainId,
+        kemCiphertexts,
+        tunnelKemKeyId
     } = message.data;
     if (!publicKey) {
         logger.warn("Public key not provided");
@@ -50,6 +56,34 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
     }
 
     if (backwardsCompatible) {
+        if (tunnelKemKeyId) {
+            const [current] = await db
+                .select({ kemPublicKey: exitNodes.kemPublicKey })
+                .from(sites)
+                .innerJoin(
+                    exitNodes,
+                    eq(sites.exitNodeId, exitNodes.exitNodeId)
+                )
+                .where(eq(sites.siteId, siteId))
+                .limit(1);
+            if (
+                current &&
+                isTunnelKemKeyStale(
+                    config.getRawConfig().gerbil.wg_preshared_keys,
+                    current,
+                    tunnelKemKeyId
+                )
+            ) {
+                logger.info(
+                    `Newt ${newt.newtId} reconnected with a preshared key from an outdated KEM key; asking it to reconnect the tunnel`
+                );
+                return {
+                    message: { type: "newt/wg/reconnect", data: {} },
+                    broadcast: false,
+                    excludeSender: false
+                };
+            }
+        }
         logger.debug(
             "Backwards compatible mode detecting - not sending connect message and waiting for ping response."
         );
@@ -170,12 +204,31 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
         return;
     }
 
+    const kem = chooseKemCiphertext(
+        config.getRawConfig().gerbil.wg_preshared_keys,
+        exitNode,
+        kemCiphertexts
+    );
+    if (kem.kind === "stale") {
+        logger.info(
+            `Newt ${newt.newtId} encapsulated against an outdated KEM key for exit node ${exitNode.exitNodeId}; asking it to reconnect`
+        );
+        return {
+            message: { type: "newt/wg/reconnect", data: {} },
+            broadcast: false,
+            excludeSender: false
+        };
+    }
+
+    let kemPresharedKey = false;
     try {
         // add the peer to the exit node
         await addPeer(exitNodeIdToQuery, {
             publicKey: publicKey,
-            allowedIps: [siteSubnet]
+            allowedIps: [siteSubnet],
+            kemCiphertext: kem.kind === "use" ? kem.ciphertext : ""
         });
+        kemPresharedKey = kem.kind === "use";
     } catch (error) {
         logger.error(`Failed to add peer to exit node: ${error}`);
     }
@@ -243,7 +296,9 @@ export const handleNewtRegisterMessage: MessageHandler = async (context) => {
                 healthCheckTargets: validHealthCheckTargets,
                 browserGatewayTargets: browserGatewayTargets,
                 remoteExitNodeSubnets: remoteExitNodeSubnets,
-                chainId: chainId
+                chainId: chainId,
+                exitNodeId: exitNode.exitNodeId,
+                kemPresharedKey
             }
         },
         options: {
