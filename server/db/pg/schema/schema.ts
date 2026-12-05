@@ -512,7 +512,8 @@ export const exitNodes = pgTable("exitNodes", {
     online: boolean("online").notNull().default(false),
     lastPing: integer("lastPing"),
     type: text("type").default("gerbil"), // gerbil, remoteExitNode
-    region: varchar("region")
+    region: varchar("region"),
+    kemPublicKey: text("kemPublicKey") // ML-KEM-768 key the exit node's gerbil generated at startup
 });
 
 export const siteResources = pgTable(

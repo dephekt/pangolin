@@ -541,7 +541,8 @@ export const exitNodes = sqliteTable("exitNodes", {
     online: integer("online", { mode: "boolean" }).notNull().default(false),
     lastPing: integer("lastPing"),
     type: text("type").default("gerbil"), // gerbil, remoteExitNode
-    region: text("region")
+    region: text("region"),
+    kemPublicKey: text("kemPublicKey") // ML-KEM-768 key the exit node's gerbil generated at startup
 });
 
 export const siteResources = sqliteTable("siteResources", {
